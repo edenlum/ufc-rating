@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>UFC Bradley-Terry Rating Graph</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;700&family=JetBrains+Mono:wght@400;500&family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<style>
+  :root {
+    --bg: #0c0c0d;
+    --bg-elev: #151517;
+    --ink: #e8e6e1;
+    --ink-dim: #8a8680;
+    --ink-fade: #4a4745;
+    --accent: #c8102e;
+    --gold: #c9a04a;
+    --line: #2a2826;
+    --win: #e8e6e1;
+    --draw: #c9a04a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Cormorant Garamond', serif;
+    height: 100vh;
+    overflow: hidden;
+  }
+  .app {
+    display: grid;
+    grid-template-columns: 320px 1fr 400px;
+    grid-template-rows: 64px 1fr;
+    height: 100vh;
+  }
+  header {
+    grid-column: 1 / -1;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    padding: 0 24px;
+    gap: 32px;
+  }
+  .title {
+    font-family: 'Oswald', sans-serif;
+    font-weight: 700;
+    font-size: 20px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+  .title .accent { color: var(--accent); }
+  .subtitle {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.2em;
+    color: var(--ink-dim);
+    text-transform: uppercase;
+  }
+  /* Math snippets shouldn't be uppercased — σ→Σ ruins the symbol. */
+  .subtitle .m {
+    text-transform: none;
+    letter-spacing: 0.05em;
+  }
+  .status {
+    margin-left: auto;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.15em;
+    color: var(--ink-dim);
+    text-transform: uppercase;
+  }
+
+  .rankings {
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .controls {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .controls input[type=text] {
+    width: 100%;
+    background: transparent;
+    border: 1px solid var(--line);
+    color: var(--ink);
+    padding: 10px 12px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    letter-spacing: 0.05em;
+    outline: none;
+  }
+  .controls input[type=text]:focus { border-color: var(--accent); }
+  .filter-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: var(--ink-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+  }
+  .filter-row input[type=range] { flex: 1; accent-color: var(--accent); }
+  .filter-row .val { color: var(--ink); width: 32px; text-align: right; }
+  .mode-row { gap: 6px; }
+  .mode-btn {
+    flex: 1;
+    background: transparent;
+    border: 1px solid var(--line);
+    color: var(--ink-dim);
+    padding: 6px 8px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+  .mode-btn:hover { border-color: var(--gold); color: var(--ink); }
+  .mode-btn.active {
+    border-color: var(--accent);
+    color: var(--ink);
+    background: var(--bg-elev);
+  }
+  .rank-list { overflow-y: auto; flex: 1; padding: 8px 0; }
+  .rank-row {
+    display: grid;
+    grid-template-columns: 36px 1fr auto;
+    align-items: baseline;
+    padding: 8px 16px;
+    cursor: pointer;
+    border-left: 2px solid transparent;
+    gap: 8px;
+  }
+  .rank-row:hover { background: var(--bg-elev); }
+  .rank-row.active { border-left-color: var(--accent); background: var(--bg-elev); }
+  .rank-num {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--ink-fade);
+  }
+  .rank-name {
+    font-family: 'Cormorant Garamond', serif;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .rank-rating-block { text-align: right; }
+  .rank-rating {
+    font-family: 'Oswald', sans-serif;
+    font-weight: 500;
+    font-size: 14px;
+    color: var(--gold);
+    letter-spacing: 0.05em;
+  }
+  .rank-sd {
+    display: block;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9px;
+    color: var(--ink-fade);
+    letter-spacing: 0.1em;
+  }
+
+  .graph-pane {
+    position: relative;
+    overflow: hidden;
+    background: radial-gradient(ellipse at center, #18181a 0%, var(--bg) 70%);
+  }
+  .graph-pane svg { width: 100%; height: 100%; display: block; cursor: grab; }
+  .graph-pane svg:active { cursor: grabbing; }
+
+  .hint {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.15em;
+    color: var(--ink-fade);
+    text-transform: uppercase;
+    pointer-events: none;
+  }
+  .legend {
+    position: absolute;
+    bottom: 16px;
+    left: 16px;
+    background: rgba(12,12,13,0.85);
+    border: 1px solid var(--line);
+    padding: 12px 14px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--ink-dim);
+    text-transform: uppercase;
+    backdrop-filter: blur(4px);
+    pointer-events: none;
+  }
+  .legend-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+  .legend-swatch { display: inline-block; width: 18px; height: 2px; }
+  .legend-title {
+    font-family: 'Oswald', sans-serif;
+    font-weight: 700;
+    font-size: 10px;
+    color: var(--ink);
+    letter-spacing: 0.2em;
+    margin-bottom: 8px;
+  }
+
+  .node circle { stroke: var(--bg); stroke-width: 1.5; }
+  .node.center circle { stroke: var(--accent); stroke-width: 2.5; }
+  .node.hover circle { stroke: var(--gold); stroke-width: 2.5; }
+  .node text {
+    font-family: 'Cormorant Garamond', serif;
+    font-weight: 600;
+    font-size: 13px;
+    fill: var(--ink);
+    pointer-events: none;
+    text-anchor: middle;
+    paint-order: stroke;
+    stroke: var(--bg);
+    stroke-width: 3;
+    stroke-linejoin: round;
+  }
+  .node.center text { fill: var(--ink); font-size: 15px; }
+
+  .link { fill: none; }
+  .link.win { stroke: var(--win); stroke-opacity: 0.55; }
+  .link.draw { stroke: var(--draw); stroke-opacity: 0.7; stroke-dasharray: 3 3; }
+  .arrow { fill: var(--ink); opacity: 0.55; }
+
+  .detail {
+    border-left: 1px solid var(--line);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .detail-empty {
+    padding: 48px 24px;
+    color: var(--ink-fade);
+    font-style: italic;
+    font-size: 15px;
+    text-align: center;
+  }
+  .fighter-header { padding: 24px; border-bottom: 1px solid var(--line); }
+  .fighter-name {
+    font-family: 'Oswald', sans-serif;
+    font-weight: 700;
+    font-size: 22px;
+    line-height: 1.1;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    margin-bottom: 16px;
+  }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .stat-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9px;
+    color: var(--ink-fade);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+  .stat-value {
+    font-family: 'Oswald', sans-serif;
+    font-weight: 500;
+    font-size: 22px;
+    margin-top: 2px;
+  }
+  .stat-value.rating { color: var(--gold); }
+  .stat-sd {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: var(--ink-fade);
+    font-weight: 400;
+    margin-left: 2px;
+  }
+  .stat-value .sub { font-size: 12px; color: var(--ink-dim); margin-left: 4px; }
+
+  .chart-section { padding: 16px 24px; border-bottom: 1px solid var(--line); }
+  .chart-section svg { width: 100%; height: 160px; display: block; }
+  .chart-band { fill: var(--gold); fill-opacity: 0.1; }
+  .chart-line { fill: none; stroke: var(--gold); stroke-width: 1.75; }
+  .chart-dot { fill: var(--gold); }
+  .chart-axis text {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9px;
+    fill: var(--ink-fade);
+  }
+  .chart-axis line, .chart-axis path { stroke: var(--line); }
+
+  .fights-section { padding: 16px 24px 24px; }
+  .section-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.2em;
+    color: var(--ink-dim);
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+  .fight {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+  }
+  .fight:hover { background: var(--bg-elev); margin: 0 -8px; padding-left: 8px; padding-right: 8px; }
+  .fight:last-child { border-bottom: none; }
+  .fight-row1 { display: flex; align-items: baseline; gap: 8px; }
+  .fight-outcome {
+    font-family: 'Oswald', sans-serif;
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 0.15em;
+    width: 36px;
+  }
+  .fight-outcome.w { color: #4ade80; }
+  .fight-outcome.l { color: var(--accent); }
+  .fight-outcome.d { color: var(--gold); }
+  .fight-opponent {
+    font-family: 'Cormorant Garamond', serif;
+    font-weight: 600;
+    font-size: 17px;
+    line-height: 1.2;
+    flex: 1;
+  }
+  .fight-row2 {
+    display: flex;
+    gap: 12px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: var(--ink-dim);
+    letter-spacing: 0.05em;
+    margin-top: 4px;
+    margin-left: 44px;
+  }
+  .fight-row2 .date { color: var(--ink-fade); }
+
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--line); }
+  ::-webkit-scrollbar-thumb:hover { background: var(--ink-fade); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <div class="title"><span class="accent">UFC</span> Bradley-Terry Rating</div>
+      <div class="subtitle">Observed win rate <span class="m">w(a,b)</span> on each edge &rarr; solve for <span class="m">r</span> such that <span class="m">&sigma;(r<sub>a</sub>&minus;r<sub>b</sub>) &asymp; w(a,b)</span></div>
+    </div>
+    <div class="status" id="status">Loading&hellip;</div>
+  </header>
+
+  <aside class="rankings">
+    <div class="controls">
+      <input id="search" type="text" placeholder="Search fighter…" autocomplete="off">
+      <div class="filter-row">
+        <span>Min fights</span>
+        <input id="minfights" type="range" min="1" max="20" value="5">
+        <span class="val" id="minfights-val">5</span>
+      </div>
+      <div class="filter-row mode-row">
+        <span>View</span>
+        <button class="mode-btn active" data-mode="neighborhood">Selected</button>
+        <button class="mode-btn" data-mode="all">All (top N)</button>
+      </div>
+      <div class="filter-row" id="topn-row" style="display:none">
+        <span>Top N</span>
+        <input id="topn" type="range" min="20" max="400" step="10" value="100">
+        <span class="val" id="topn-val">100</span>
+      </div>
+    </div>
+    <div class="rank-list" id="ranklist"></div>
+  </aside>
+
+  <main class="graph-pane">
+    <div class="hint">Click a fighter to view &middot; scroll to zoom &middot; drag to pan</div>
+    <svg id="svg"></svg>
+    <div class="legend">
+      <div class="legend-title">Legend</div>
+      <div class="legend-row">
+        <span class="legend-swatch" style="background:#e8e6e1"></span>
+        <span>Win (arrow points winner &rarr; loser)</span>
+      </div>
+      <div class="legend-row">
+        <span class="legend-swatch" style="background-image:linear-gradient(90deg,#c9a04a 60%, transparent 60%); background-size:6px 2px"></span>
+        <span>Draw</span>
+      </div>
+      <div class="legend-row">
+        <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#c9a04a;margin:0 5px"></span>
+        <span>Node size = rating</span>
+      </div>
+    </div>
+  </main>
+
+  <aside class="detail" id="detail">
+    <div class="detail-empty">Select a fighter to view their trajectory and fight history.</div>
+  </aside>
+</div>
+
+<script>
+let data = null;
+let fighterMap = new Map();
+let fightsByFighter = new Map();
+let selected = null;
+let minFights = 5;
+let viewMode = 'neighborhood';   // 'neighborhood' | 'all'
+let topN = 100;
+
+const svg = d3.select('#svg');
+const svgNode = document.getElementById('svg');
+let W = 0, H = 0;
+function resize() {
+  W = svgNode.clientWidth;
+  H = svgNode.clientHeight;
+  svg.attr('viewBox', `0 0 ${W} ${H}`);
+}
+resize();
+window.addEventListener('resize', () => { resize(); if (selected) renderGraph(selected); });
+
+const vp = svg.append('g').attr('class', 'viewport');
+svg.call(d3.zoom()
+  .scaleExtent([0.2, 5])
+  .on('zoom', (e) => vp.attr('transform', e.transform)));
+
+svg.append('defs').append('marker')
+  .attr('id', 'arrow').attr('viewBox', '0 -5 10 10')
+  .attr('refX', 9).attr('refY', 0).attr('markerWidth', 9).attr('markerHeight', 9)
+  .attr('orient', 'auto')
+  .append('path').attr('d', 'M0,-5L10,0L0,5').attr('class', 'arrow');
+
+const linkGroup = vp.append('g').attr('class', 'links');
+const nodeGroup = vp.append('g').attr('class', 'nodes');
+
+async function loadData() {
+  try {
+    const resp = await fetch('bt_graph.json');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    data = await resp.json();
+  } catch (err) {
+    document.getElementById('status').textContent = 'ERROR: ' + err.message;
+    document.getElementById('status').style.color = 'var(--accent)';
+    return;
+  }
+  fighterMap.clear();
+  data.nodes.forEach(n => fighterMap.set(n.id, n));
+  fightsByFighter.clear();
+  data.edges.forEach(e => {
+    if (!fightsByFighter.has(e.fighter_1)) fightsByFighter.set(e.fighter_1, []);
+    if (!fightsByFighter.has(e.fighter_2)) fightsByFighter.set(e.fighter_2, []);
+    fightsByFighter.get(e.fighter_1).push(e);
+    fightsByFighter.get(e.fighter_2).push(e);
+  });
+  document.getElementById('status').textContent =
+    `${data.nodes.length} fighters · ${data.edges.length} fights`;
+  renderRankings();
+  const top = data.nodes.filter(n => (n.w+n.l+n.d) >= minFights).sort((a,b)=>b.rating-a.rating)[0];
+  if (top) selectFighter(top.id);
+}
+
+function renderRankings(filterText = '') {
+  const list = document.getElementById('ranklist');
+  list.innerHTML = '';
+  const sorted = data.nodes
+    .filter(n => (n.w+n.l+n.d) >= minFights)
+    .sort((a,b) => b.rating - a.rating);
+  const filtered = filterText
+    ? sorted.filter(n => n.id.toLowerCase().includes(filterText.toLowerCase()))
+    : sorted;
+  filtered.slice(0, 600).forEach((n) => {
+    const row = document.createElement('div');
+    row.className = 'rank-row' + (n.id === selected ? ' active' : '');
+    const globalRank = sorted.indexOf(n) + 1;
+    row.innerHTML = `
+      <div class="rank-num">${String(globalRank).padStart(3,'0')}</div>
+      <div class="rank-name">${escapeHtml(n.id)}</div>
+      <div class="rank-rating-block">
+        <div class="rank-rating">${Math.round(n.rating)}</div>
+        <span class="rank-sd">±${Math.round(n.sd)}</span>
+      </div>
+    `;
+    row.addEventListener('click', () => selectFighter(n.id));
+    list.appendChild(row);
+  });
+}
+
+document.getElementById('search').addEventListener('input', (e) => renderRankings(e.target.value));
+document.getElementById('minfights').addEventListener('input', (e) => {
+  minFights = +e.target.value;
+  document.getElementById('minfights-val').textContent = minFights;
+  renderRankings(document.getElementById('search').value);
+  if (viewMode === 'all') renderAllGraph();
+});
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    viewMode = btn.dataset.mode;
+    document.getElementById('topn-row').style.display =
+      (viewMode === 'all') ? 'flex' : 'none';
+    if (viewMode === 'all') renderAllGraph();
+    else if (selected) renderGraph(selected);
+  });
+});
+document.getElementById('topn').addEventListener('input', (e) => {
+  topN = +e.target.value;
+  document.getElementById('topn-val').textContent = topN;
+  if (viewMode === 'all') renderAllGraph();
+});
+
+function selectFighter(name) {
+  selected = name;
+  document.querySelectorAll('.rank-row').forEach(r => r.classList.remove('active'));
+  document.querySelectorAll('.rank-row').forEach(r => {
+    if (r.querySelector('.rank-name').textContent === name) r.classList.add('active');
+  });
+  if (viewMode === 'all') {
+    // In 'all' view, selecting a fighter just updates the right-side detail
+    // and re-highlights without rebuilding the layout.
+    nodeGroup.selectAll('g.node')
+      .classed('center', d => d.id === name);
+  } else {
+    renderGraph(name);
+  }
+  renderDetail(name);
+}
+
+function renderGraph(centerName) {
+  const center = fighterMap.get(centerName);
+  if (!center) return;
+  const fights = fightsByFighter.get(centerName) || [];
+  const opponents = new Map();
+  fights.forEach(f => {
+    const other = f.fighter_1 === centerName ? f.fighter_2 : f.fighter_1;
+    if (!opponents.has(other)) {
+      const n = fighterMap.get(other);
+      if (n) opponents.set(other, n);
+    }
+  });
+  const nodes = [{ ...center, _center: true }];
+  opponents.forEach(n => nodes.push({ ...n }));
+  const links = fights.map(f => ({
+    source: f.fighter_1, target: f.fighter_2,
+    result: f.result, method: f.method, round: f.round, date: f.date, event: f.event,
+  }));
+
+  const sim = d3.forceSimulation(nodes)
+    .force('charge', d3.forceManyBody().strength(-500))
+    .force('center', d3.forceCenter(W/2, H/2))
+    .force('collision', d3.forceCollide().radius(d => nodeRadius(d) + 10))
+    .force('link', d3.forceLink(links).id(d => d.id).distance(150).strength(0.8))
+    .stop();
+  for (let i = 0; i < 250; i++) sim.tick();
+
+  const linkSel = linkGroup.selectAll('path').data(links, d =>
+    `${d.source.id || d.source}-${d.target.id || d.target}-${d.date}-${d.event}`);
+  linkSel.exit().remove();
+  const linkEnter = linkSel.enter().append('path')
+    .attr('fill', 'none').attr('stroke-width', 1.5);
+  linkEnter.merge(linkSel)
+    .attr('class', d => 'link ' + (d.result === 'draw' ? 'draw' : 'win'))
+    .attr('marker-end', d => d.result === 'win' ? 'url(#arrow)' : null)
+    .attr('d', d => arcPath(d.source, d.target));
+
+  const nodeSel = nodeGroup.selectAll('g.node').data(nodes, d => d.id);
+  nodeSel.exit().remove();
+  const nodeEnter = nodeSel.enter().append('g')
+    .attr('class', d => 'node' + (d._center ? ' center' : ''))
+    .on('click', (e, d) => { if (!d._center) selectFighter(d.id); })
+    .on('mouseenter', (e, d) => nodeGroup.selectAll('g.node').classed('hover', n => n.id === d.id))
+    .on('mouseleave', () => nodeGroup.selectAll('g.node').classed('hover', false));
+  nodeEnter.append('circle');
+  nodeEnter.append('text');
+  const all = nodeEnter.merge(nodeSel)
+    .attr('class', d => 'node' + (d._center ? ' center' : ''))
+    .attr('transform', d => `translate(${d.x},${d.y})`);
+  all.select('circle').attr('r', d => nodeRadius(d)).attr('fill', d => nodeColor(d));
+  all.select('text').text(d => d.id).attr('dy', d => -nodeRadius(d) - 6);
+}
+
+function nodeRadius(d) {
+  // Clamp smaller in "all" view so the arrows aren't swallowed by big circles
+  const cap = (viewMode === 'all') ? 12 : 18;
+  return Math.max(4, Math.min(cap, (d.rating - 1200) / 35));
+}
+function nodeColor(d) {
+  const t = Math.min(1, Math.max(0, (d.rating - 1400) / 350));
+  if (t < 0.5) return '#8a8680';
+  if (t < 0.85) return '#c9a04a';
+  return '#d4a850';
+}
+
+// Curved path from source to target, ending at the *boundary* of the target
+// circle so the marker-end arrowhead is actually visible (not buried inside
+// the destination node).
+function arcPath(s, t) {
+  const dx = t.x - s.x, dy = t.y - s.y;
+  const len = Math.sqrt(dx*dx + dy*dy);
+  if (len < 0.5) return '';
+  const tr = nodeRadius(t) + 4;     // tiny gap between arrowhead tip & circle
+  const sr = nodeRadius(s) + 2;
+  const ux = dx / len, uy = dy / len;
+  const sx = s.x + ux * sr, sy = s.y + uy * sr;
+  const ex = t.x - ux * tr, ey = t.y - uy * tr;
+  const dr = len * 1.8;
+  return `M${sx},${sy}A${dr},${dr} 0 0,1 ${ex},${ey}`;
+}
+
+function renderAllGraph() {
+  // Show the top-N rated fighters (filtered by minFights) plus all edges
+  // between them. No fighter is privileged; selection only highlights.
+  const eligible = data.nodes
+    .filter(n => (n.w + n.l + n.d) >= minFights)
+    .sort((a, b) => b.rating - a.rating)
+    .slice(0, topN);
+  const ids = new Set(eligible.map(n => n.id));
+  const nodes = eligible.map(n => ({ ...n }));
+  const idMap = new Map(nodes.map(n => [n.id, n]));
+
+  const links = data.edges
+    .filter(e => ids.has(e.fighter_1) && ids.has(e.fighter_2))
+    .map(e => ({
+      source: e.fighter_1, target: e.fighter_2,
+      result: e.result, method: e.method, round: e.round,
+      date: e.date, event: e.event,
+    }));
+
+  const sim = d3.forceSimulation(nodes)
+    .force('charge', d3.forceManyBody().strength(-180))
+    .force('center', d3.forceCenter(W / 2, H / 2))
+    .force('collision', d3.forceCollide().radius(d => nodeRadius(d) + 4))
+    .force('link', d3.forceLink(links).id(d => d.id).distance(60).strength(0.7))
+    .stop();
+  for (let i = 0; i < 350; i++) sim.tick();
+
+  const linkSel = linkGroup.selectAll('path').data(links, d =>
+    `${d.source.id || d.source}-${d.target.id || d.target}-${d.date}-${d.event}`);
+  linkSel.exit().remove();
+  const linkEnter = linkSel.enter().append('path')
+    .attr('fill', 'none').attr('stroke-width', 1);
+  linkEnter.merge(linkSel)
+    .attr('class', d => 'link ' + (d.result === 'draw' ? 'draw' : 'win'))
+    .attr('marker-end', d => d.result === 'win' ? 'url(#arrow)' : null)
+    .attr('stroke-opacity', 0.35)
+    .attr('d', d => arcPath(d.source, d.target));
+
+  const nodeSel = nodeGroup.selectAll('g.node').data(nodes, d => d.id);
+  nodeSel.exit().remove();
+  const nodeEnter = nodeSel.enter().append('g')
+    .attr('class', d => 'node' + (d.id === selected ? ' center' : ''))
+    .on('click', (e, d) => selectFighter(d.id))
+    .on('mouseenter', (e, d) => nodeGroup.selectAll('g.node').classed('hover', n => n.id === d.id))
+    .on('mouseleave', () => nodeGroup.selectAll('g.node').classed('hover', false));
+  nodeEnter.append('circle');
+  nodeEnter.append('text');
+  const all = nodeEnter.merge(nodeSel)
+    .attr('class', d => 'node' + (d.id === selected ? ' center' : ''))
+    .attr('transform', d => `translate(${d.x},${d.y})`);
+  all.select('circle').attr('r', d => nodeRadius(d)).attr('fill', d => nodeColor(d));
+  // In all-view, only label top-rated nodes so labels don't pile up
+  all.select('text')
+    .text(d => (d.rating >= eligible[Math.min(eligible.length - 1, 30)].rating)
+               ? d.id : '')
+    .attr('dy', d => -nodeRadius(d) - 6);
+}
+
+function renderDetail(name) {
+  const f = fighterMap.get(name);
+  const el = document.getElementById('detail');
+  if (!f) { el.innerHTML = '<div class="detail-empty">No data.</div>'; return; }
+  const fights = (fightsByFighter.get(name) || []).slice().sort((a,b) =>
+    (b.date || '').localeCompare(a.date || ''));
+
+  const fightsHtml = fights.map(fi => {
+    const isF1 = fi.fighter_1 === name;
+    const opp = isF1 ? fi.fighter_2 : fi.fighter_1;
+    let outcome;
+    if (fi.result === 'draw') outcome = { cls: 'd', txt: 'D' };
+    else if (isF1) outcome = { cls: 'w', txt: 'W' };
+    else outcome = { cls: 'l', txt: 'L' };
+    return `
+      <div class="fight" data-opponent="${escapeAttr(opp)}">
+        <div class="fight-row1">
+          <div class="fight-outcome ${outcome.cls}">${outcome.txt}</div>
+          <div class="fight-opponent">${escapeHtml(opp)}</div>
+        </div>
+        <div class="fight-row2">
+          <span>${fi.method || ''}${fi.round ? ' · R' + fi.round : ''}</span>
+          <span class="date">${fi.date || ''}</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  el.innerHTML = `
+    <div class="fighter-header">
+      <div class="fighter-name">${escapeHtml(f.id)}</div>
+      <div class="stats-grid">
+        <div>
+          <div class="stat-label">Current</div>
+          <div class="stat-value rating">${Math.round(f.rating)}<span class="stat-sd">±${Math.round(f.sd)}</span></div>
+        </div>
+        <div>
+          <div class="stat-label">Peak</div>
+          <div class="stat-value rating">${Math.round(f.peak)}<span class="stat-sd">±${Math.round(f.peak_sd)}</span></div>
+        </div>
+        <div>
+          <div class="stat-label">Record</div>
+          <div class="stat-value">
+            ${f.w}-${f.l}${f.d > 0 ? '-' + f.d : ''}
+            <span class="sub">${f.w + f.l + f.d}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="chart-section">
+      <div class="section-label" style="margin-bottom:8px">Rating Trajectory</div>
+      <svg id="trajectory-chart"></svg>
+    </div>
+    <div class="fights-section">
+      <div class="section-label">Fight History</div>
+      ${fightsHtml || '<div class="detail-empty">No fights.</div>'}
+    </div>
+  `;
+  renderTrajectory(f);
+  el.querySelectorAll('.fight').forEach(row => {
+    row.addEventListener('click', () => {
+      const opp = row.getAttribute('data-opponent');
+      if (opp && fighterMap.has(opp)) selectFighter(opp);
+    });
+  });
+}
+
+function renderTrajectory(f) {
+  const traj = f.trajectory;
+  if (!traj || traj.length === 0) return;
+  const svgEl = d3.select('#trajectory-chart');
+  svgEl.selectAll('*').remove();
+  const rect = svgEl.node().getBoundingClientRect();
+  const margin = { top: 8, right: 12, bottom: 22, left: 38 };
+  const w = rect.width - margin.left - margin.right;
+  const h = rect.height - margin.top - margin.bottom;
+  const g = svgEl.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
+
+  const dates = traj.map(p => new Date(p.date));
+  const x = d3.scaleTime().domain(d3.extent(dates)).range([0, w]);
+
+  // y-range: cover rating ± 1 SD across all points, plus small pad
+  const ymin = d3.min(traj, p => p.rating - p.sd);
+  const ymax = d3.max(traj, p => p.rating + p.sd);
+  const y = d3.scaleLinear().domain([ymin - 10, ymax + 10]).nice().range([h, 0]);
+
+  // Uncertainty band
+  const area = d3.area()
+    .x((d,i) => x(dates[i]))
+    .y0(d => y(d.rating - d.sd))
+    .y1(d => y(d.rating + d.sd))
+    .curve(d3.curveMonotoneX);
+  g.append('path').datum(traj).attr('class', 'chart-band').attr('d', area);
+
+  // Rating line
+  const line = d3.line()
+    .x((d,i) => x(dates[i]))
+    .y(d => y(d.rating))
+    .curve(d3.curveMonotoneX);
+  g.append('path').datum(traj).attr('class', 'chart-line').attr('d', line);
+
+  // Dots
+  g.selectAll('.dot').data(traj).enter().append('circle')
+    .attr('class', 'chart-dot')
+    .attr('cx', (d,i) => x(dates[i]))
+    .attr('cy', d => y(d.rating))
+    .attr('r', 2);
+
+  // Axes
+  const xTicks = x.ticks(Math.min(5, traj.length));
+  const xAxisG = g.append('g').attr('class', 'chart-axis').attr('transform', `translate(0,${h})`);
+  xAxisG.append('line').attr('x1', 0).attr('x2', w).attr('stroke', 'currentColor').attr('opacity', 0.3);
+  xTicks.forEach(t => {
+    xAxisG.append('text')
+      .attr('x', x(t)).attr('y', 14).attr('text-anchor', 'middle')
+      .text(d3.timeFormat('%Y')(t));
+  });
+  const yTicks = y.ticks(4);
+  const yAxisG = g.append('g').attr('class', 'chart-axis');
+  yTicks.forEach(t => {
+    yAxisG.append('text').attr('x', -6).attr('y', y(t) + 3).attr('text-anchor', 'end').text(Math.round(t));
+    yAxisG.append('line').attr('x1', 0).attr('x2', w).attr('y1', y(t)).attr('y2', y(t)).attr('opacity', 0.08);
+  });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+}
+function escapeAttr(s) { return escapeHtml(s); }
+
+loadData();
+</script>
+</body>
+</html>
